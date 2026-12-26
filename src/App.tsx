@@ -3,6 +3,7 @@ import {
   ArrowLeftRight,
   Check,
   Copy,
+  Download,
   History,
   Loader2,
   Lock,
@@ -36,6 +37,11 @@ const TONES: { id: Tone; label: string }[] = [
   { id: "respectful", label: "Respectful (anh/chị–em)" },
   { id: "formal", label: "Formal" },
 ];
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+}
 
 function loadPrefs(): UserPrefs {
   try {
@@ -71,6 +77,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [history, setHistory] = useState<HistoryItem[]>(loadHistory);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   // Audio playback state + in-memory TTS cache (never hits disk)
   const [speakingSide, setSpeakingSide] = useState<"source" | "target" | null>(null);
@@ -83,6 +90,18 @@ export default function App() {
     fetchAuthStatus()
       .then(setAuth)
       .catch((e) => setError(e.message));
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onAppInstalled = () => setInstallPrompt(null);
+    window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onAppInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
+      window.removeEventListener("appinstalled", onAppInstalled);
+    };
   }, []);
 
   useEffect(() => {
@@ -390,6 +409,21 @@ export default function App() {
             <History size={15} />
             History{history.length > 0 ? ` (${history.length})` : ""}
           </button>
+
+          {installPrompt && (
+            <button
+              className="btn btn-primary"
+              onClick={async () => {
+                await installPrompt.prompt();
+                const choice = await installPrompt.userChoice;
+                if (choice.outcome === "accepted") setInstallPrompt(null);
+              }}
+              title="Install as desktop app for Windows Taskbar"
+            >
+              <Download size={15} />
+              Install App
+            </button>
+          )}
 
           {auth.required && (
             <button className="btn btn-icon" onClick={handleLogout} title="Lock">
