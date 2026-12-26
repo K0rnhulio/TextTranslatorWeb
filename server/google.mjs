@@ -1,6 +1,25 @@
 const VERTEX_BASE = "https://aiplatform.googleapis.com/v1/publishers/google";
 const CLOUD_TTS_URL = "https://texttospeech.googleapis.com/v1/text:synthesize";
 
+async function safeFetch(url, options, label) {
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: options?.signal ?? AbortSignal.timeout(25_000),
+    });
+  } catch (err) {
+    const cause = err?.cause;
+    const detail = [cause?.code, cause?.syscall, cause?.hostname, cause?.message]
+      .filter(Boolean)
+      .join(" ");
+    const msg = detail ? `${label} network error: ${detail}` : `${label}: ${err?.message || "fetch failed"}`;
+    const wrapped = new Error(msg);
+    wrapped.status = 502;
+    wrapped.cause = cause || err;
+    throw wrapped;
+  }
+}
+
 export const TONE_PROMPTS = {
   auto: "Choose natural Vietnamese pronouns and honorifics (bạn, mình, tôi, anh, chị, em) from context.",
   casual: "Use friendly, casual peer Vietnamese pronouns (bạn / mình) suitable for friends or peers.",
@@ -76,14 +95,18 @@ export async function translateText({
   };
 
   const t0 = Date.now();
-  const res = await fetch(`${VERTEX_BASE}/models/${modelId}:generateContent`, {
-    method: "POST",
-    headers: {
-      "x-goog-api-key": apiKey.trim(),
-      "Content-Type": "application/json; charset=utf-8",
+  const res = await safeFetch(
+    `${VERTEX_BASE}/models/${modelId}:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "x-goog-api-key": apiKey.trim(),
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify(payload),
     },
-    body: JSON.stringify(payload),
-  });
+    "Vertex AI",
+  );
 
   const raw = await res.text();
   if (!res.ok) {
@@ -136,18 +159,22 @@ export async function synthesizeSpeech({
   if (cloudTtsKey) {
     try {
       const voice = selectCloudVoice(lang, gender, quality);
-      const res = await fetch(`${CLOUD_TTS_URL}?key=${encodeURIComponent(cloudTtsKey.trim())}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json; charset=utf-8" },
-        body: JSON.stringify({
-          input: { text },
-          voice,
-          audioConfig: {
-            audioEncoding: "MP3",
-            speakingRate: safeSpeed,
-          },
-        }),
-      });
+      const res = await safeFetch(
+        `${CLOUD_TTS_URL}?key=${encodeURIComponent(cloudTtsKey.trim())}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+          body: JSON.stringify({
+            input: { text },
+            voice,
+            audioConfig: {
+              audioEncoding: "MP3",
+              speakingRate: safeSpeed,
+            },
+          }),
+        },
+        "Cloud TTS",
+      );
       if (res.ok) {
         const j = await res.json();
         if (j?.audioContent) {
@@ -171,24 +198,28 @@ export async function synthesizeSpeech({
   }
 
   const voiceName = gender === "male" ? "Charon" : "Aoede";
-  const res = await fetch(`${VERTEX_BASE}/models/gemini-3.8-flash-lite-tts:generateContent`, {
-    method: "POST",
-    headers: {
-      "x-goog-api-key": vertexApiKey.trim(),
-      "Content-Type": "application/json; charset=utf-8",
-    },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text }] }],
-      generationConfig: {
-        responseModalities: ["AUDIO"],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: { voiceName },
+  const res = await safeFetch(
+    `${VERTEX_BASE}/models/gemini-3.8-flash-lite-tts:generateContent`,
+    {
+      method: "POST",
+      headers: {
+        "x-goog-api-key": vertexApiKey.trim(),
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text }] }],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
           },
         },
-      },
-    }),
-  });
+      }),
+    },
+    "Vertex TTS",
+  );
   const raw = await res.text();
   if (!res.ok) {
     throw new Error(`Vertex TTS HTTP ${res.status}: ${raw.slice(0, 200)}`);

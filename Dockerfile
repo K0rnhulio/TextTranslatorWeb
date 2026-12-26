@@ -13,6 +13,8 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=3000
 
+RUN apk add --no-cache ca-certificates
+
 COPY package.json package-lock.json* ./
 RUN npm ci --omit=dev
 

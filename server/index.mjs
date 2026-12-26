@@ -1,9 +1,17 @@
 import crypto from "node:crypto";
+import dns from "node:dns";
 import fs from "node:fs";
+import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import express from "express";
 import { synthesizeSpeech, translateText } from "./google.mjs";
+
+// Prefer IPv4 first inside Docker/Coolify containers where IPv6 egress is often disabled.
+dns.setDefaultResultOrder("ipv4first");
+if (typeof net.setDefaultAutoSelectFamily === "function") {
+  net.setDefaultAutoSelectFamily(true);
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, "..");
@@ -24,10 +32,18 @@ function loadDotEnv() {
 }
 loadDotEnv();
 
+function cleanEnv(val) {
+  return String(val || "")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/[\r\n]+/g, "")
+    .trim();
+}
+
 const PORT = Number(process.env.PORT || 3000);
-const VERTEX_API_KEY = (process.env.VERTEX_API_KEY || process.env.GEMINI_API_KEY || "").trim();
-const GOOGLE_CLOUD_TTS_KEY = (process.env.GOOGLE_CLOUD_TTS_KEY || "").trim();
-const APP_PASSWORD = (process.env.APP_PASSWORD || "").trim();
+const VERTEX_API_KEY = cleanEnv(process.env.VERTEX_API_KEY || process.env.GEMINI_API_KEY);
+const GOOGLE_CLOUD_TTS_KEY = cleanEnv(process.env.GOOGLE_CLOUD_TTS_KEY);
+const APP_PASSWORD = cleanEnv(process.env.APP_PASSWORD);
 const COOKIE_NAME = "tw_session";
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const MAX_TRANSLATE_CHARS = 6000;
